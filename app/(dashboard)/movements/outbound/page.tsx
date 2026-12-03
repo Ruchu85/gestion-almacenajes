@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   Plus, ArrowUpFromLine, Download, ChevronLeft, X,
   Warehouse as WarehouseIcon, Package as PackageIcon, Users as UsersIcon, Calendar as CalendarIcon,
+  Tags as TagsIcon,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { OutboundMovementsService } from "@/services/movements.service";
@@ -13,7 +14,8 @@ import { WarehousesService } from "@/services/warehouses.service";
 import { ProductsService } from "@/services/products.service";
 import { CustomersService } from "@/services/customers.service";
 import type {
-  OutboundMovementWithRelations,
+  SalidaListado,
+  TipoSalida,
   Warehouse,
   Product,
   Customer,
@@ -40,10 +42,11 @@ import { formatDate } from "@/utils/format";
 import { getMatriculas, upsertMatricula } from "@/lib/actions/matriculas";
 import { ExcelIcon } from "@/components/shared/excel-icon";
 import { exportStyledExcel, commonUnit } from "@/utils/export-styled-excel";
+import { TIPO_SALIDA_LABEL, TIPOS_SALIDA } from "@/services/salidas-listado.service";
 
 export default function OutboundMovementsPage() {
   const router = useRouter();
-  const [movements, setMovements] = useState<OutboundMovementWithRelations[]>([]);
+  const [movements, setMovements] = useState<SalidaListado[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -62,6 +65,7 @@ export default function OutboundMovementsPage() {
   const [filterWarehouse, setFilterWarehouse] = useState("all");
   const [filterProduct, setFilterProduct] = useState("all");
   const [filterCustomer, setFilterCustomer] = useState("all");
+  const [filterTipo, setFilterTipo] = useState<TipoSalida | "all">("all");
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
 
@@ -74,7 +78,9 @@ export default function OutboundMovementsPage() {
   const loadData = useCallback(async () => {
     setIsLoading(true);
     const [movResult, whResult, prResult, custResult, { data: { user } }, mats] = await Promise.all([
-      movementsService.getAllUnpaginated(),
+      // Todas las salidas, también las retiradas de puestas que no mueven
+      // stock (tras plancha y devoluciones). Ver salidas-listado.service.ts.
+      movementsService.getListadoCompleto(),
       warehousesService.getActive(),
       productsService.getActive(),
       customersService.getActive(),
@@ -137,22 +143,25 @@ export default function OutboundMovementsPage() {
           (m.customer?.name ?? "").toLowerCase().includes(q) ||
           (m.comments ?? "").toLowerCase().includes(q) ||
           (m.matricula ?? m.salida_parcial?.matricula ?? "").toLowerCase().includes(q) ||
-          (m.puesta?.numero_contrato ?? "").toLowerCase().includes(q)
+          (m.puesta?.numero_contrato ?? "").toLowerCase().includes(q) ||
+          TIPO_SALIDA_LABEL[m.tipo_salida].toLowerCase().includes(q)
       );
     }
     if (filterWarehouse !== "all") data = data.filter((m) => m.warehouse_id === filterWarehouse);
     if (filterProduct !== "all") data = data.filter((m) => m.product_id === filterProduct);
     if (filterCustomer !== "all") data = data.filter((m) => m.customer_id === filterCustomer);
+    if (filterTipo !== "all") data = data.filter((m) => m.tipo_salida === filterTipo);
     if (filterDateFrom) data = data.filter((m) => m.movement_date >= filterDateFrom);
     if (filterDateTo) data = data.filter((m) => m.movement_date <= filterDateTo);
     return data;
-  }, [movements, search, filterWarehouse, filterProduct, filterCustomer, filterDateFrom, filterDateTo]);
+  }, [movements, search, filterWarehouse, filterProduct, filterCustomer, filterTipo, filterDateFrom, filterDateTo]);
 
   const hasActiveFilters =
     search.trim() !== "" ||
     filterWarehouse !== "all" ||
     filterProduct !== "all" ||
     filterCustomer !== "all" ||
+    filterTipo !== "all" ||
     filterDateFrom !== "" ||
     filterDateTo !== "";
 
@@ -161,6 +170,7 @@ export default function OutboundMovementsPage() {
     setFilterWarehouse("all");
     setFilterProduct("all");
     setFilterCustomer("all");
+    setFilterTipo("all");
     setFilterDateFrom("");
     setFilterDateTo("");
   }
@@ -201,6 +211,7 @@ export default function OutboundMovementsPage() {
   const exportRows = () =>
     filteredMovements.map((m) => ({
       fecha: formatDate(m.movement_date),
+      tipo_salida: TIPO_SALIDA_LABEL[m.tipo_salida],
       almacen: `${m.warehouse.code} - ${m.warehouse.name}`,
       producto: `${m.product.code} - ${m.product.name}`,
       cliente: m.customer?.name ?? "",
@@ -213,6 +224,7 @@ export default function OutboundMovementsPage() {
 
   const exportColumns = [
     { key: "fecha" as const, header: "Fecha" },
+    { key: "tipo_salida" as const, header: "Tipo de salida" },
     { key: "almacen" as const, header: "Almacén" },
     { key: "producto" as const, header: "Producto" },
     { key: "cliente" as const, header: "Cliente" },
@@ -240,12 +252,16 @@ export default function OutboundMovementsPage() {
           rows,
           columns: [
             { header: "Fecha", type: "date", value: (m) => m.movement_date },
+            { header: "Tipo de salida", value: (m: SalidaListado) => TIPO_SALIDA_LABEL[m.tipo_salida] },
             { header: "Almacén", value: (m) => `${m.warehouse.code} - ${m.warehouse.name}` },
             { header: "Producto", value: (m) => `${m.product.code} - ${m.product.name}` },
             { header: "Cliente", value: (m) => m.customer?.name },
             { header: "Matrícula", mono: true, value: (m) => m.matricula ?? m.salida_parcial?.matricula },
             { header: "Nº pta. a disposición", value: (m) => m.puesta?.numero_contrato },
-            { header: "Cantidad", type: "quantity", value: (m) => Number(m.quantity) },
+            // Sin total: el listado junta la auto-salida y los camiones que
+            // luego retiran esa misma mercancía, así que la suma no es el
+            // stock que salió del almacén.
+            { header: "Cantidad", type: "quantity", total: false, value: (m) => Number(m.quantity) },
             { header: "Unidad", value: (m) => m.product.unit },
             { header: "Comentarios", wrap: true, width: 40, value: (m) => m.comments },
           ],
@@ -260,7 +276,7 @@ export default function OutboundMovementsPage() {
     <>
       <PageHeader
         title="Salidas de mercancía"
-        description="Registro de todas las salidas del almacén"
+        description="Todas las salidas: directas, retiradas de puestas (en plancha y después), devoluciones, auto-salidas y rebases"
         actions={
           <>
             {backUrl && (
@@ -345,6 +361,22 @@ export default function OutboundMovementsPage() {
               {customers.map((c) => (
                 <SelectItem key={c.id} value={c.id}>
                   {c.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </FilterField>
+
+        <FilterField icon={TagsIcon}>
+          <Select value={filterTipo} onValueChange={(v) => setFilterTipo(v as TipoSalida | "all")}>
+            <SelectTrigger>
+              <SelectValue placeholder="Tipo de salida" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todos los tipos</SelectItem>
+              {TIPOS_SALIDA.map((t) => (
+                <SelectItem key={t} value={t}>
+                  {TIPO_SALIDA_LABEL[t]}
                 </SelectItem>
               ))}
             </SelectContent>

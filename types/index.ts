@@ -34,7 +34,36 @@ export type OutboundMovementWithRelations = OutboundMovement & {
   /** Puesta a disposición que originó la salida (si viene de una). */
   puesta: Pick<PuestaADisposicion, "id" | "numero_contrato"> | null;
   /** Salida parcial concreta que refleja este movimiento (si aplica). */
-  salida_parcial: Pick<SalidaParcial, "id" | "matricula"> | null;
+  salida_parcial: Pick<SalidaParcial, "id" | "matricula" | "tipo"> | null;
+};
+
+/**
+ * Tipo de salida en el listado de Salidas:
+ * - directa: salida propia, sin puesta a disposición.
+ * - retirada_plancha: camión de una puesta DENTRO de su plancha (mueve stock).
+ * - retirada_tras_plancha: camión de una puesta DESPUÉS del fin de plancha. No
+ *   mueve stock: esa mercancía ya salió con la auto-salida de plancha.
+ * - devolucion: retirada en negativo que anula otra (no mueve stock como salida).
+ * - auto_salida: traspaso al cliente de lo pendiente al vencer la plancha.
+ * - rebase: retirada por encima de lo pendiente de la puesta.
+ */
+export type TipoSalida =
+  | "directa"
+  | "retirada_plancha"
+  | "retirada_tras_plancha"
+  | "devolucion"
+  | "auto_salida"
+  | "rebase";
+
+/** Fila del listado de Salidas: movimientos de stock + retiradas sin movimiento. */
+export type SalidaListado = OutboundMovementWithRelations & {
+  tipo_salida: TipoSalida;
+  /**
+   * true = retirada de una puesta que NO tiene movimiento de stock propio
+   * (posterior a la plancha, o devolución). Se lista para ver todos los
+   * camiones, pero no se puede borrar desde aquí: se gestiona en su puesta.
+   */
+  sin_movimiento_stock: boolean;
 };
 
 export type StorageCostWithRelations = StorageCost & {

@@ -2,12 +2,15 @@ import {
   InboundMovementsRepository,
   OutboundMovementsRepository,
 } from "@/repositories/movements.repository";
+import { SalidasParcialesRepository } from "@/repositories/salidas-parciales.repository";
 import type { SupabaseClientType } from "@/repositories/base.repository";
+import { construirListadoSalidas } from "@/services/salidas-listado.service";
 import type {
   InboundMovement,
   OutboundMovement,
   InboundMovementWithRelations,
   OutboundMovementWithRelations,
+  SalidaListado,
   ServiceResult,
   PaginatedResult,
   InboundFilters,
@@ -96,10 +99,12 @@ export class InboundMovementsService {
 export class OutboundMovementsService {
   private readonly repo: OutboundMovementsRepository;
   private readonly inboundRepo: InboundMovementsRepository;
+  private readonly salidasRepo: SalidasParcialesRepository;
 
   constructor(supabase: SupabaseClientType) {
     this.repo = new OutboundMovementsRepository(supabase);
     this.inboundRepo = new InboundMovementsRepository(supabase);
+    this.salidasRepo = new SalidasParcialesRepository(supabase);
   }
 
   async getAll(
@@ -109,6 +114,23 @@ export class OutboundMovementsService {
     try {
       const data = await this.repo.findWithRelations(filters, pagination);
       return { data, error: null };
+    } catch (err) {
+      return { data: null, error: (err as Error).message };
+    }
+  }
+
+  /**
+   * Listado completo de la pantalla Salidas: los movimientos de stock más las
+   * retiradas de puestas sin movimiento propio (tras plancha y devoluciones),
+   * cada una con su tipo. Ver services/salidas-listado.service.ts.
+   */
+  async getListadoCompleto(): Promise<ServiceResult<SalidaListado[]>> {
+    try {
+      const [movimientos, retiradas] = await Promise.all([
+        this.repo.findAllWithRelations(),
+        this.salidasRepo.findRetiradasSinMovimiento(),
+      ]);
+      return { data: construirListadoSalidas(movimientos, retiradas), error: null };
     } catch (err) {
       return { data: null, error: (err as Error).message };
     }

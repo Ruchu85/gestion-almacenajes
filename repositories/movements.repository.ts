@@ -32,7 +32,7 @@ const OUTBOUND_WITH_RELATIONS = `
   product:products(id, code, name, unit),
   customer:customers(id, name),
   puesta:puestas_a_disposicion(id, numero_contrato),
-  salida_parcial:salidas_parciales(id, matricula)
+  salida_parcial:salidas_parciales(id, matricula, tipo)
 `;
 
 export class InboundMovementsRepository extends BaseRepository<
