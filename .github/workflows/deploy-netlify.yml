@@ -1,0 +1,28 @@
+name: Desplegar en Netlify
+
+# La app se sirve en https://gestion-almacenajes.netlify.app (Netlify, plan gratuito) desde el 9-dic-2026.
+# Las variables de entorno están en Netlify; `netlify deploy --build` las descarga para el build.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-netlify
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Build y publicación
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        run: npx -y netlify-cli@latest deploy --build --prod --site "$NETLIFY_SITE_ID"

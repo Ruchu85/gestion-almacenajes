@@ -1,0 +1,4 @@
+# Netlify (desde el 9-dic-2026; antes Vercel). Next.js con el runtime oficial de Netlify (se detecta solo).
+[build]
+  command = "npm run build"
+  publish = ".next"

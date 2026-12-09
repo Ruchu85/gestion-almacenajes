@@ -1,0 +1,21 @@
+name: Cálculo diario de costes de almacenaje
+
+# Sustituye al cron de vercel.json (/api/cron/calculate-costs, 02:00 UTC).
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch: {}
+
+jobs:
+  calcular:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Llamar a /api/cron/calculate-costs
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          code=$(curl -s -o respuesta.json -w '%{http_code}' --max-time 120 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            https://gestion-almacenajes.netlify.app/api/cron/calculate-costs)
+          echo "HTTP $code"; head -c 1000 respuesta.json; echo
+          test "$code" = "200"
