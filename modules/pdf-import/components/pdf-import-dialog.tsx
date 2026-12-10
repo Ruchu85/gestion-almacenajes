@@ -13,7 +13,8 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import type { EstadoMotorAlternativo } from "@/lib/mistral";
 import { formatNumber } from "@/utils/format";
-import { analyzePdfAction, confirmSalidasAction, confirmSalidasNormalesAction } from "@/lib/actions/pdf-import";
+import { analyzePdfAction } from "@/lib/actions/pdf-import";
+import { grabarSalidasPorTandas, type FilaAGrabar } from "@/lib/grabar-salidas-por-tandas";
 import { applyRebases, buildSplitProposal, idsParaQuitarPartida } from "@/services/pdf-import.service";
 import { resumirMotivos } from "@/validations/pdf-import.schema";
 import type {
@@ -86,6 +87,9 @@ function ResumenAlerts({ alerts }: { alerts: PdfResumenAlert[] }) {
   );
 }
 
+/** Aviso en las filas ya grabadas cuando la grabación se corta a medias. */
+const AVISO_YA_GRABADA = "Ya grabada en este intento: no vuelvas a marcarla.";
+
 export function PdfImportDialog({ open, onOpenChange }: PdfImportDialogProps) {
   const router = useRouter();
   const { toast } = useToast();
@@ -105,6 +109,7 @@ export function PdfImportDialog({ open, onOpenChange }: PdfImportDialogProps) {
   const [leidoConMistral, setLeidoConMistral] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [progreso, setProgreso] = useState<{ hechas: number; total: number } | null>(null);
   const [proposals, setProposals] = useState<EditableProposal[] | null>(null);
   const [alerts, setAlerts] = useState<PdfResumenAlert[]>([]);
   /**
@@ -354,39 +359,66 @@ export function PdfImportDialog({ open, onOpenChange }: PdfImportDialogProps) {
         };
       });
 
+    // Cada fila del envío, con el id de su propuesta (mismo orden que los items).
+    const puestaProps = selected.filter((p) => p.tipo === "puesta");
+    const normalProps = selected.filter((p) => p.tipo === "normal");
+    const filas: FilaAGrabar[] = [
+      ...puestaItems.map((item, i) => ({ proposalId: puestaProps[i].id, kind: "puesta" as const, item })),
+      ...normalItems.map((item, i) => ({ proposalId: normalProps[i].id, kind: "normal" as const, item })),
+    ];
+
     setConfirming(true);
     try {
-      const [puestaRes, normalRes] = await Promise.all([
-        puestaItems.length > 0 ? confirmSalidasAction(puestaItems) : Promise.resolve({ data: [], error: undefined }),
-        normalItems.length > 0 ? confirmSalidasNormalesAction(normalItems) : Promise.resolve({ data: [], error: undefined }),
-      ]);
+      // Por tandas: ver lib/grabar-salidas-por-tandas.ts (corte por tiempo con 44 filas).
+      const res = await grabarSalidasPorTandas(filas, (hechas, total) => setProgreso({ hechas, total }));
+      const okCount = res.grabadas.length;
+      const yaExistian = res.grabadas.filter((g) => g.yaExistia).length;
+      const failCount = res.fallidas.length;
 
-      if ((puestaRes.error && puestaItems.length > 0) || (normalRes.error && normalItems.length > 0)) {
-        const errMsg = puestaRes.error ?? normalRes.error;
-        toast({ variant: "destructive", title: "Error al grabar", description: errMsg ?? "Inténtalo de nuevo." });
-        return;
+      // Lo ya grabado sale de la selección (y se marca), para que un reintento
+      // solo mande lo que falta.
+      if (okCount > 0) {
+        const grabadasIds = new Set(res.grabadas.map((g) => g.proposalId));
+        setProposals((prev) =>
+          prev
+            ? prev.map((p) =>
+                grabadasIds.has(p.id)
+                  ? {
+                      ...p,
+                      selected: false,
+                      warnings: p.warnings.includes(AVISO_YA_GRABADA)
+                        ? p.warnings
+                        : [AVISO_YA_GRABADA, ...p.warnings],
+                    }
+                  : p
+              )
+            : prev
+        );
       }
 
-      const allResults = [...(puestaRes.data ?? []), ...(normalRes.data ?? [])];
-      const okCount = allResults.filter((r) => r.ok).length;
-      const failCount = allResults.length - okCount;
-
-      if (okCount > 0) {
+      if (res.interrumpido) {
+        toast({
+          variant: "destructive",
+          title: `Grabación interrumpida: ${okCount} de ${filas.length} grabada(s)`,
+          description: `${res.interrumpido} Las ya grabadas se han desmarcado; pulsa Confirmar otra vez para grabar el resto.`,
+        });
+      } else if (okCount > 0) {
         toast({
           title: `${okCount} salida(s) grabada(s)`,
-          description: failCount > 0 ? `${failCount} fila(s) fallaron.` : "Las salidas se han registrado correctamente.",
+          description:
+            (yaExistian > 0 ? `${yaExistian} ya estaban grabadas de un intento anterior y no se han duplicado. ` : "") +
+            (failCount > 0 ? `${failCount} fila(s) fallaron.` : "Las salidas se han registrado correctamente."),
         });
       }
       if (failCount > 0) {
-        const firstErr = allResults.find((r) => !r.ok)?.error;
         toast({
           variant: "destructive",
           title: `${failCount} fila(s) no se grabaron`,
-          description: firstErr ?? "Revisa los datos.",
+          description: res.fallidas[0]?.error ?? "Revisa los datos.",
         });
       }
 
-      if (failCount === 0) {
+      if (!res.interrumpido && failCount === 0) {
         window.location.reload();
       } else {
         router.refresh();
@@ -395,6 +427,7 @@ export function PdfImportDialog({ open, onOpenChange }: PdfImportDialogProps) {
       toast({ variant: "destructive", title: "Error inesperado", description: (err as Error).message });
     } finally {
       setConfirming(false);
+      setProgreso(null);
     }
   }
 
@@ -825,7 +858,11 @@ export function PdfImportDialog({ open, onOpenChange }: PdfImportDialogProps) {
               </Button>
               <Button onClick={handleConfirm} disabled={confirming || selectedCount === 0}>
                 {confirming ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
-                {confirming ? "Grabando…" : `Confirmar ${selectedCount} salida(s)`}
+                {confirming
+                  ? progreso
+                    ? `Grabando ${progreso.hechas} de ${progreso.total}…`
+                    : "Grabando…"
+                  : `Confirmar ${selectedCount} salida(s)`}
               </Button>
             </>
           )}

@@ -316,6 +316,21 @@ export interface ConfirmResult {
   cantidad: number;
   ok: boolean;
   error?: string;
+  /** La fila ya estaba grabada (reintento tras un corte): no se ha vuelto a grabar. */
+  yaExistia?: boolean;
+}
+
+/**
+ * Ventana en la que una fila IDÉNTICA (mismo destino, fecha, matrícula,
+ * cantidad y comentario de traza) se considera un reintento y no se graba
+ * otra vez. El comentario lleva ticket/remolque del documento, así que dos
+ * camiones distintos no coinciden. Caso real 10/12/2026: un corte por tiempo
+ * a mitad de 44 filas y dos reintentos dejaron 64 retiradas grabadas.
+ */
+const VENTANA_REINTENTO_MS = 6 * 60 * 60 * 1000;
+
+function desdeVentanaReintento(): string {
+  return new Date(Date.now() - VENTANA_REINTENTO_MS).toISOString();
 }
 
 export async function confirmSalidasAction(
@@ -333,8 +348,35 @@ export async function confirmSalidasAction(
   }
 
   const results: ConfirmResult[] = [];
+  const serviceClient = await createServiceClient();
 
   for (const item of parsed.data.items) {
+    const comentarios = item.comentarios ?? "Registrada desde PDF";
+
+    // ¿Reintento de una fila que ya se grabó en un intento anterior?
+    let existente = serviceClient
+      .from("salidas_parciales")
+      .select("id")
+      .eq("puesta_id", item.puesta_id)
+      .eq("tipo", "real")
+      .eq("fecha_salida", item.fecha_salida)
+      .eq("cantidad", item.cantidad)
+      .eq("comentarios", comentarios)
+      .gte("created_at", desdeVentanaReintento())
+      .limit(1);
+    existente = item.matricula ? existente.eq("matricula", item.matricula) : existente.is("matricula", null);
+    const { data: yaGrabada } = await existente;
+    if (yaGrabada && yaGrabada.length > 0) {
+      results.push({
+        id: item.puesta_id,
+        matricula: item.matricula,
+        cantidad: item.cantidad,
+        ok: true,
+        yaExistia: true,
+      });
+      continue;
+    }
+
     const res = await createSalidaParcial(
       {
         puesta_id: item.puesta_id,
@@ -342,7 +384,7 @@ export async function confirmSalidasAction(
         matricula: item.matricula,
         cantidad: item.cantidad,
         n_camion: item.n_camion ?? null,
-        comentarios: item.comentarios ?? "Registrada desde PDF",
+        comentarios,
       },
       item.cantidad_pendiente,
       true // el usuario ya revisó los avisos en la propuesta
@@ -383,6 +425,31 @@ export async function confirmSalidasNormalesAction(
   const results: ConfirmResult[] = [];
 
   for (const item of parsed.data.items) {
+    const comments = `Salida propia${item.matricula ? ` — matrícula: ${item.matricula}` : ""}${item.comentarios ? ` — ${item.comentarios}` : ""} · Importada desde ${item.origen ?? "PDF"}`;
+
+    // ¿Reintento de una fila que ya se grabó en un intento anterior?
+    const { data: yaGrabada } = await serviceClient
+      .from("outbound_movements")
+      .select("id")
+      .eq("warehouse_id", item.warehouse_id)
+      .eq("product_id", item.product_id)
+      .eq("movement_date", item.fecha_salida)
+      .eq("quantity", item.cantidad)
+      .eq("from_puesta", false)
+      .eq("comments", comments)
+      .gte("created_at", desdeVentanaReintento())
+      .limit(1);
+    if (yaGrabada && yaGrabada.length > 0) {
+      results.push({
+        id: `normal-${item.warehouse_id}-${item.fecha_salida}`,
+        matricula: item.matricula,
+        cantidad: item.cantidad,
+        ok: true,
+        yaExistia: true,
+      });
+      continue;
+    }
+
     const { error } = await serviceClient.from("outbound_movements").insert({
       warehouse_id: item.warehouse_id,
       product_id: item.product_id,
@@ -390,7 +457,7 @@ export async function confirmSalidasNormalesAction(
       movement_date: item.fecha_salida,
       free_days: 0,
       customer_id: null,
-      comments: `Salida propia${item.matricula ? ` — matrícula: ${item.matricula}` : ""}${item.comentarios ? ` — ${item.comentarios}` : ""} · Importada desde ${item.origen ?? "PDF"}`,
+      comments,
       matricula: item.matricula ?? null,
       from_puesta: false,
       created_by: user.id,
