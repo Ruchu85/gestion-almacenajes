@@ -8,7 +8,8 @@ import type { PdfConfirmItem, PdfConfirmNormalItem } from "@/validations/pdf-imp
  * Por qué: antes todas las filas iban en una sola Server Action, y cada
  * retirada de puesta hace bastante trabajo detrás (reconciliar el stock de la
  * puesta, recalcular costes, auto-finalizar). Con 44 filas (10/12/2026) la
- * función se quedaba sin tiempo a mitad, el navegador mostraba "Error
+ * función se quedaba sin tiempo a mitad (cortes a los ~26-30 s, el tope de
+ * Netlify), el navegador mostraba "Error
  * inesperado" sin decir cuántas se habían grabado, y al reintentar se volvían
  * a mandar TODAS: tres intentos dejaron 64 retiradas grabadas de 44, con
  * duplicados. Ahora:
@@ -18,8 +19,14 @@ import type { PdfConfirmItem, PdfConfirmNormalItem } from "@/validations/pdf-imp
  *    ya grabado, para que un reintento solo mande lo que falta.
  */
 
-/** Filas por llamada. ~1,5 s cada retirada de puesta → ~8 s por tanda. */
-const TAMANO_TANDA = 5;
+/**
+ * Filas por llamada. Cada retirada de puesta tarda ~1,5 s, así que una tanda
+ * de 3 son ~4-5 s. La web está en Netlify (desde el 9/12/2026), donde el
+ * `maxDuration` de Next NO se aplica: manda el tope de la plataforma, 10 s
+ * por defecto y 26 s como máximo para funciones síncronas. Con 3 hay margen
+ * aunque el tope sea el de por defecto.
+ */
+const TAMANO_TANDA = 3;
 
 export type FilaAGrabar =
   | { proposalId: string; kind: "puesta"; item: PdfConfirmItem }
