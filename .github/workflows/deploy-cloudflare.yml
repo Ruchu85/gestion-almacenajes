@@ -1,0 +1,41 @@
+name: Desplegar en Cloudflare
+
+# La app se sirve en https://gestion-almacenajes.pablofg1985.workers.dev (Cloudflare Workers, plan
+# gratuito) desde el 14-dic-2026; antes Netlify (9-dic) y Vercel.
+# Build con @opennextjs/cloudflare. Las NEXT_PUBLIC_* se incrustan al compilar (secretos de GitHub);
+# las variables de servidor son secretos del Worker (`npx wrangler secret put NOMBRE`).
+on:
+  push:
+    branches: [master]
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-cloudflare
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Build (OpenNext)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_APP_URL: https://gestion-almacenajes.pablofg1985.workers.dev
+        run: npx opennextjs-cloudflare build
+      - name: Publicar
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_HIDE_BANNER: "true"
+        run: npx wrangler deploy
+      - name: Comprobar
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://gestion-almacenajes.pablofg1985.workers.dev/login)
+          echo "/login -> HTTP $code"; test "$code" = "200"

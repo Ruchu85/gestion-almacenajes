@@ -1,0 +1,24 @@
+// Cloudflare Workers (plan gratuito, cuenta pablofg1985) desde el 14-dic-2026; antes Netlify y Vercel.
+// Next.js se empaqueta con @opennextjs/cloudflare (`npm run cf:build`) y se publica con
+// .github/workflows/deploy-cloudflare.yml. Las variables de servidor son secretos del Worker
+// (`wrangler secret`); las NEXT_PUBLIC_* se incrustan al compilar (secretos de GitHub).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "main": ".open-next/worker.js",
+  "name": "gestion-almacenajes",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "gestion-almacenajes"
+    }
+  ],
+  "observability": { "enabled": true }
+}

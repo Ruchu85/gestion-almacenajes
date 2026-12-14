@@ -1,6 +1,6 @@
 name: Cálculo diario de costes de almacenaje
 
-# Sustituye al cron de vercel.json (/api/cron/calculate-costs, 02:00 UTC).
+# Sustituye al cron de vercel.json (/api/cron/calculate-costs, 02:00 UTC). App en Cloudflare Workers desde el 14-dic-2026.
 on:
   schedule:
     - cron: "0 2 * * *"
@@ -16,6 +16,6 @@ jobs:
         run: |
           code=$(curl -s -o respuesta.json -w '%{http_code}' --max-time 120 \
             -H "Authorization: Bearer $CRON_SECRET" \
-            https://gestion-almacenajes.netlify.app/api/cron/calculate-costs)
+            https://gestion-almacenajes.pablofg1985.workers.dev/api/cron/calculate-costs)
           echo "HTTP $code"; head -c 1000 respuesta.json; echo
           test "$code" = "200"
